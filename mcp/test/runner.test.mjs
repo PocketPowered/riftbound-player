@@ -89,3 +89,25 @@ test('structured output binds each action to its own IDs and combat damage count
   const request = actionCall({ kind: 'answer_choice', ids: ['enemy-a', 'enemy-a', 'enemy-a'] }, decision);
   assert.deepEqual(request.arguments.picks, ['enemy-a', 'enemy-a', 'enemy-a']);
 });
+
+test('an invite lobby without a cursor waits without sending a null cursor', async () => {
+  const calls = [];
+  const run = await runPlayer({ gameId: 'TEST', initialView: { gameId: 'TEST', decision: 'waiting', cursor: null },
+    call: async (request) => { calls.push(request); return result({ ...view(1), decision: 'finished' }); },
+    choose: async () => { throw new Error('Lobby must not invoke the model'); } });
+  assert.equal(calls[0].name, 'wait_for_decision');
+  assert.equal(Object.hasOwn(calls[0].arguments, 'after_cursor'), false);
+  assert.equal(run.completed, true);
+});
+
+test('budget expiry during inference returns a summary without submitting; early failures still throw', async (t) => {
+  let now = 1000, calls = 0;
+  t.mock.method(Date, 'now', () => now);
+  const options = { gameId: 'TEST', initialView: view(), autoForced: false, maxDurationMs: 100,
+    call: async () => { calls++; } };
+  await assert.rejects(runPlayer({ ...options, choose: async () => { throw new Error('Provider unavailable'); } }), /Provider unavailable/);
+  const run = await runPlayer({ ...options, choose: async () => { now += 100; throw new Error('Model decision timed out.'); } });
+  assert.equal(run.stopReason, 'budget');
+  assert.equal(run.actions, 0);
+  assert.equal(calls, 0);
+});

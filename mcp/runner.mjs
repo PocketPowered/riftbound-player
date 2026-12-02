@@ -140,7 +140,7 @@ export async function runPlayer({ gameId, call, choose, maxActions = 200, maxDur
     }
     if (view.decision === 'finished' || view.decision === 'unsupported_tabletop') break;
     if (view.timedOut || !['move', 'choice', 'mulligan'].includes(view.decision)) {
-      const waited = await invoke('wait_for_decision', { game_id: gameId, after_cursor: view.cursor,
+      const waited = await invoke('wait_for_decision', { game_id: gameId, ...(view.cursor != null ? { after_cursor: view.cursor } : {}),
         timeout_ms: Math.max(0, Math.min(25000, deadline - Date.now())) });
       if (waited.isError) throw new Error(waited.data.message);
       view = waited.data;
@@ -151,7 +151,14 @@ export async function runPlayer({ gameId, call, choose, maxActions = 200, maxDur
     const forced = !!action;
     if (!action) {
       const input = context.prepare(view), at = Date.now();
-      const selected = await choose({ decision: input, schema: actionSchemaFor(view), extra, timeoutMs: Math.max(1, deadline - at) });
+      let selected;
+      try {
+        selected = await choose({ decision: input, schema: actionSchemaFor(view), extra, timeoutMs: Math.max(1, deadline - at) });
+      } catch (error) {
+        if (!signal?.aborted && Date.now() < deadline) throw error;
+        record({ type: 'model_stopped', seq: view.seq, elapsedMs: Date.now() - at, error: error.message });
+        break;
+      }
       action = selected.action;
       context.commit(view);
       stats.modelCalls++;
