@@ -1,3 +1,4 @@
+import { expandDamageAllocation } from './choices.mjs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { rulesPrimer } from './view.mjs';
@@ -59,6 +60,15 @@ export function createServer(client) {
   tool('answer_choice', 'Answer your current target, payment, mode, optional effect, allocation or ordering choice. Use candidate IDs exactly, respecting min/max/group constraints and required ordering. The engine validates the selection.', {
     game_id: gameId, seq, request_id: id, picks,
   }, false, ({ game_id, seq, request_id, picks }) => client.act(game_id, seq, { type: 'PerformChoice', requestId: request_id, picks }));
+  tool('assign_damage', 'Assign combat damage as ordered target/count pairs. Counts must total the current pool. Finish lethal on each target before the next; obey Tank/Backline priority. Expands your counts exactly; the engine validates combat legality.', {
+    game_id: gameId, seq, request_id: id,
+    allocations: z.array(z.object({ targetId: id, damage: z.number().int().min(1).max(200) })).max(200),
+  }, false, async ({ game_id, seq, request_id, allocations }) => {
+    const view = await client.decision(game_id);
+    if (view.seq !== seq || view.choice?.requestId !== request_id) throw new DecisionError('Use the current combat damage request.', 'stale_decision', view);
+    const picks = expandDamageAllocation(allocations, view);
+    return client.act(game_id, seq, { type: 'PerformChoice', requestId: request_id, picks });
+  });
   tool('mulligan', 'When decision is mulligan, recycle zero, one or two distinct card instance IDs from your hand. An empty array keeps your hand.', {
     game_id: gameId, seq, recycle_instance_ids: z.array(id).max(2).refine((ids) => new Set(ids).size === ids.length, 'Cards must be distinct'),
   }, false, ({ game_id, seq, recycle_instance_ids }) => client.act(game_id, seq, { type: 'PerformMulligan', recycleInstanceIds: recycle_instance_ids }));

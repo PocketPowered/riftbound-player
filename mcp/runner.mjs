@@ -1,3 +1,4 @@
+import { isCombatDamageChoice, expandDamageAllocation } from './choices.mjs';
 import { DecisionContext } from './presentation.mjs';
 
 export function actionSchemaFor(view) {
@@ -25,7 +26,18 @@ export function actionSchemaFor(view) {
   }
   if (view.decision === 'choice' && view.choice) {
     const choice = view.choice;
-    variants.push(variant('answer_choice', (choice.candidates ?? []).map((candidate) => candidate.id), choice.min, Math.min(choice.max, 200)));
+    if (isCombatDamageChoice(view)) {
+      const counted = variant('assign_damage', [], 0, 0);
+      counted.properties.allocations = { type: 'array', minItems: choice.min > 0 ? 1 : 0, maxItems: Math.min(choice.max, 200),
+        items: { type: 'object', additionalProperties: false,
+          properties: { targetId: { type: 'string', enum: choice.candidates.map(({ id }) => id) },
+            damage: { type: 'integer', minimum: 1, maximum: Math.min(choice.max, 200) } },
+          required: ['targetId', 'damage'] } };
+      counted.required.push('allocations');
+      variants.push(counted);
+    } else {
+      variants.push(variant('answer_choice', (choice.candidates ?? []).map((candidate) => candidate.id), choice.min, Math.min(choice.max, 200)));
+    }
     variants.push(variant('cancel_optional', [], 0, 0));
   }
   if (view.decision === 'mulligan') {
@@ -55,8 +67,13 @@ to the same battlefield (NEVER sourceInstanceId or unit instance IDs); answer_ch
 hand instance IDs; cancel_optional = []; inspect_card = [card ID] with optional instanceId; get_full = [].
 Use inspect_card for text/IR or artwork (includeImage=true), or get_full for exact state/history when
 needed. Both cost an extra round trip. All other responses use includeImage=false and instanceId=null. Keep reason short.
-Combat damage picks repeat a target ID ONCE PER DAMAGE POINT: three damage to u1 is ["u1","u1","u1"].
-Assign lethal damage to one unit before starting another; obey candidate labels, min/max and ordering.
+For combat use assign_damage with ids=[] and ordered allocations:[{targetId:"u1",damage:4},{targetId:"u2",damage:3}].
+Counts must sum to the damage pool; the host expands them exactly. Finish lethal on one target before
+starting another; Tank first, Backline last unless the game overrides priority. Use effective combat
+Might minus marked damage, accounting for prevention and other visible modifiers. When provided, use
+combatAllocation.targets[].required directly: it already accounts for damage/modifiers. Never subtract
+marked damage twice or assign excess while other targets still need lethal. Prefer valuable kills
+over nonlethal spreading: damage clears after combat. Recheck counts after rejection, not just the reason.
 Never concede. Check who owns targets and compare spending cards with passing. Prioritize scoring and
 holding battlefields; keep units' entry exhaustion and resource recycling in mind. A legal spell can
 still be useless. Do not bounce your own unit merely because it is the only target. The host handles
@@ -81,6 +98,11 @@ export function actionCall(action, view) {
       const moves = ids.map((id) => (view.legalMoves ?? []).find((move) => move.id === id));
       if (view.decision !== 'move' || ids.length < 2 || new Set(ids).size !== ids.length || moves.some((move) => move?.kind !== 'MOVE_UNIT' || move.groupable !== true) || new Set(moves.map((move) => move.targetBattlefieldId)).size !== 1) throw new Error('Choose distinct groupable unit moves to one battlefield.');
       return { name: action.kind, arguments: { ...common, move_ids: ids } };
+    }
+    case 'assign_damage': {
+      if (ids.length) throw new Error('Damage allocation uses allocations and ids=[].');
+      const picks = expandDamageAllocation(action.allocations, view);
+      return { name: 'answer_choice', arguments: { ...common, request_id: view.choice.requestId, picks } };
     }
     case 'answer_choice': {
       const choice = view.choice;

@@ -111,3 +111,25 @@ test('budget expiry during inference returns a summary without submitting; early
   assert.equal(run.actions, 0);
   assert.equal(calls, 0);
 });
+
+const combatView = () => ({ ...view(), decision: 'choice',
+  position: { ...view().position, pendingChoice: { purpose: { type: 'com.pocketpowered.riftboundvs.engine.resolution.ChoicePurpose.AssignCombatDamage' } } },
+  choice: { requestId: 'damage', min: 7, max: 7, candidates: [{ id: 'drummer' }, { id: 'drake' }] } });
+
+test('counted combat answers preserve target order and expand exact amounts', () => {
+  const decision = combatView();
+  const variants = actionSchemaFor(decision).properties.action.anyOf;
+  assert(variants.some((variant) => variant.properties.kind.enum[0] === 'assign_damage'));
+  assert(!variants.some((variant) => variant.properties.kind.enum[0] === 'answer_choice'));
+  const action = { kind: 'assign_damage', ids: [], allocations: [{ targetId: 'drummer', damage: 4 }, { targetId: 'drake', damage: 3 }] };
+  assert.deepEqual(actionCall(action, decision).arguments.picks, ['drummer', 'drummer', 'drummer', 'drummer', 'drake', 'drake', 'drake']);
+  // No tactical repair: the engine must reject a nonlethal split even when arithmetic is correct.
+  const split = { ...action, allocations: [{ targetId: 'drummer', damage: 2 }, { targetId: 'drake', damage: 5 }] };
+  assert.deepEqual(actionCall(split, decision).arguments.picks, ['drummer', 'drummer', 'drake', 'drake', 'drake', 'drake', 'drake']);
+  for (const allocations of [[], [{ targetId: 'drummer', damage: 6 }], [{ targetId: 'drummer', damage: 8 }],
+    [{ targetId: 'foreign', damage: 7 }], [{ targetId: 'drummer', damage: 7.5 }], [{ targetId: 'drummer', damage: -1 }]]) {
+    assert.throws(() => actionCall({ ...action, allocations }, decision));
+  }
+  assert.throws(() => actionCall(action, { ...decision, position: view().position }));
+  assert.throws(() => actionCall({ ...action, ids: ['drummer'] }, decision));
+});

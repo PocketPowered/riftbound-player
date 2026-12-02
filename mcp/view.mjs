@@ -14,6 +14,7 @@ export const snapshotSchema = z.object({
   lastReceipt: z.object({ intentId: z.string(), status: z.enum(['ACCEPTED', 'REJECTED']) }).passthrough().nullable().optional(),
   timersEnabled: z.boolean().nullable().optional(), decisionRemainingMs: z.number().nullable().optional(),
   reactionPrompt: object.nullable().optional(),
+  combatAllocation: object.nullable().optional(),
 });
 
 function isCard(value) {
@@ -89,6 +90,7 @@ export function decisionView(snapshot, cursor, receivedAt) {
   return {
     cursor, seq: snapshot.seq, decision: decisionKind(snapshot), you: 0, opponent: 1,
     seat: snapshot.seat, position, unitMight: snapshot.unitMight,
+    combatAllocation: snapshot.combatAllocation ?? null,
     timersEnabled: snapshot.timersEnabled ?? null,
     decisionRemainingMs: snapshot.decisionRemainingMs == null ? null : Math.max(0, snapshot.decisionRemainingMs - (Date.now() - receivedAt)),
     reactionPrompt: snapshot.reactionPrompt ?? null,
@@ -117,8 +119,13 @@ Printed stats are NOT effective stats; unitMight, when supplied, comes from the 
 units do not contribute combat Might. Groups of unit moves to the same battlefield must use move_group.
 React when given priority even during the opponent's turn. A choice may require ordered picks or group
 constraints: preserve its exact IDs, bounds and order. Your deckComposition is an unordered multiset.
-For combat damage allocation, repeat an enemy target ID once per assigned damage point, assigning
-lethal damage to one target before starting another. Do not submit one ID per target regardless of damage.
+For combat damage, prefer assign_damage with ordered allocations [{targetId,damage}] totaling the pool.
+answer_choice also accepts one repeated ID per damage point. Finish lethal on a target before starting
+another; respect Tank first and Backline last unless priority is overridden. Use effective combat Might,
+marked damage and prevention. combatAllocation.targets[].required, when present, is the engine's
+additional assigned damage needed for lethal, already accounting for marked damage and modifiers.
+Do not subtract marked damage from required again. null means damage is prevented; compact may omit it.
+Damage clears after combat: favor valuable kills over nonlethal spreading.
 Only MOVE_UNIT capabilities with groupable=true may be combined in move_group. An already-grouped
 move has groupable=false (omitted in compact views); submit that single capability with play_move.
 get_decision returns all current legal capabilities; the engine bounds some combinations and specialized
@@ -127,6 +134,9 @@ Compact views omit false/null/empty object fields, never numeric zero; omitted f
 omitted collections are empty. get_decision(detail=full) preserves exact shape and all retained events.
 After each action inspect its receipt and use its new decision without another get_decision call.
 Compare each play with passing: check eligible targets, ownership, scoring and net resource benefit.
+Before attacking, compare survivors on both sides and the battlefield defense you leave behind.
+At seven points, protect an occupied hold route or plan the required conquest sequence. Develop units
+that can contest soon; save a response only if you can afford and use it against a plausible threat.
 Do not cast a spell just because it is legal. Avoid spending a card to duplicate an effect already on
 the chain. Return one action with minimal explanation; inspect details only when needed.
 Continue playing and use wait_for_decision
