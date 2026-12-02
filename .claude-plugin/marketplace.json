@@ -1,0 +1,13 @@
+{
+  "name": "riftbound",
+  "owner": {
+    "name": "PocketPowered"
+  },
+  "plugins": [
+    {
+      "name": "riftbound-player",
+      "source": "./plugins/riftbound-player",
+      "description": "Gameplay guidance for the Riftbound player MCP."
+    }
+  ]
+}

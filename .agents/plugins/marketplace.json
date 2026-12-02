@@ -1,0 +1,20 @@
+{
+  "name": "riftbound",
+  "interface": {
+    "displayName": "RiftboundVS"
+  },
+  "plugins": [
+    {
+      "name": "riftbound-player",
+      "source": {
+        "source": "local",
+        "path": "./plugins/riftbound-player"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

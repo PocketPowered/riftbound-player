@@ -1,0 +1,12 @@
+{
+  "name": "riftbound-player",
+  "version": "1.0.0",
+  "description": "Play a RiftboundVS seat through the player MCP, with fair information, decision recovery and optional card-art inspection.",
+  "author": {
+    "name": "PocketPowered"
+  },
+  "homepage": "https://github.com/PocketPowered/riftbound-player",
+  "license": "MIT",
+  "skills": "./skills/",
+  "mcpServers": "./mcp-claude.json"
+}

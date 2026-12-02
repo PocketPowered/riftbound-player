@@ -1,0 +1,18 @@
+{
+  "name": "riftbound-player-distribution",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "npm test --prefix mcp && RIFTBOUND_TEST_ENTRY=../../plugins/riftbound-player/server/player.mjs node --test mcp/test/mcp.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "@anthropic-ai/mcpb": "2.1.2"
+  },
+  "overrides": {
+    "tmp": "0.2.7",
+    "zod": "4.6.6"
+  }
+}

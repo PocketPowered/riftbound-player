@@ -1,0 +1,9 @@
+node_modules/
+.env*
+.DS_Store
+session.json
+process.lock
+*.tgz
+
+dist/
+*.mcpb

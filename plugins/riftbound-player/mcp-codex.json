@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "riftbound-player": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/server/player.mjs"
+      ],
+      "env": {
+        "RIFTBOUND_PROFILE": "codex-player"
+      }
+    }
+  }
+}

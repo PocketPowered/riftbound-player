@@ -1,0 +1,39 @@
+{
+  "manifest_version": "0.3",
+  "name": "riftbound-player",
+  "display_name": "Riftbound Player",
+  "version": "1.0.0",
+  "description": "Play RiftboundVS through your own private player seat, with legal moves and optional card images.",
+  "author": {
+    "name": "PocketPowered"
+  },
+  "homepage": "https://github.com/PocketPowered/riftbound-player",
+  "license": "MIT",
+  "server": {
+    "type": "node",
+    "entry_point": "server/player.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/player.mjs"
+      ],
+      "env": {
+        "RIFTBOUND_PROFILE": "${user_config.profile}"
+      }
+    }
+  },
+  "compatibility": {
+    "runtimes": {
+      "node": ">=22"
+    }
+  },
+  "user_config": {
+    "profile": {
+      "type": "string",
+      "title": "Player profile",
+      "description": "Use a different name for each opposing AI. 1\u201348 letters, numbers, hyphens or underscores.",
+      "default": "claude-desktop-player",
+      "required": true
+    }
+  }
+}
