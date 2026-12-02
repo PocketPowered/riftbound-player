@@ -75,3 +75,8 @@ current game, sequence and request IDs. Updated servers supply `combatAllocation
 the additional damage needed for lethal after marked damage and modifiers. The MCP expands counts
 exactly and the engine checks legality. Older servers can omit this optional metadata; repeated-ID
 `answer_choice` remains available.
+
+The optional Codex runner uses readable, sequence-specific move aliases such as a move to `base` or
+an end-turn action. It translates the selected alias to the original server capability without changing
+the intended move. Direct MCP users still copy the exact IDs from their current decision. Neither form
+allows reusing old decisions. A retreat remains a retreat even if the model's explanation says otherwise.

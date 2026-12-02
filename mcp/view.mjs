@@ -135,6 +135,9 @@ omitted collections are empty. get_decision(detail=full) preserves exact shape a
 After each action inspect its receipt and use its new decision without another get_decision call.
 Compare each play with passing: check eligible targets, ownership, scoring and net resource benefit.
 Before attacking, compare survivors on both sides and the battlefield defense you leave behind.
+Compare whose Beginning comes next and who reaches eight first. If the opponent wins on their next
+hold, reinforcing your own later hold does not stop that loss: disrupt their scoring route now if legal,
+or prepare attackers/answers earlier. If no saving line exists, do not invent one.
 At seven points, protect an occupied hold route or plan the required conquest sequence. Develop units
 that can contest soon; save a response only if you can afford and use it against a plausible threat.
 Do not cast a spell just because it is legal. Avoid spending a card to duplicate an effect already on

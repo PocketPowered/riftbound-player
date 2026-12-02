@@ -216,3 +216,8 @@ Combat damage can use `assign_damage` with ordered `allocations: [{targetId, dam
 correcting targets. Updated servers include `combatAllocation.targets[].required`: additional assigned
 damage needed for lethal, already accounting for marked damage and modifiers. Older servers omit this
 metadata. The existing repeated-ID `answer_choice` remains supported.
+
+The persistent runner presents readable move aliases bound to the current sequence. Model output is
+mapped back to the exact original server capability before submission; no action is inferred from its
+explanation. Direct MCP callers continue to use the IDs returned by `get_decision`. Forced steps bypass
+aliasing. These aliases are presentation only and are never sent as server move IDs.

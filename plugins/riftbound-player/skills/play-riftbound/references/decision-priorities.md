@@ -25,6 +25,15 @@ At seven points, protect an occupied hold route or plan the complete conquest se
 Preserve a response when it is affordable and answers a plausible contest, not merely because it is a spell. Remaining hand size is public;
 unknown opponent card identities remain unknown. Judge plausible threats without claiming knowledge.
 
+Check the selected move's destination against your intended action. `base` is a retreat: it removes
+those units from their battlefield. It does not leave them defending, attack a different battlefield,
+or end the turn. To keep units in place, select the offered end-turn or pass action. If the only moves
+are retreats, do not describe one as an immediate attack elsewhere; plan the required staging earlier.
+
+Compare whose next Beginning phase comes first. If the opponent will reach eight before your next
+hold, reinforcing your own later hold cannot save the game. Look for a legal disruption now or prepare
+it earlier; acknowledge when the current menu has no saving line.
+
 When sending several units into the same battlefield, consider their combined result and use atomic
 group movement. Sequential moves can open different combat windows. Consider what remains at base or
 on the other battlefield, and the cost of losing contested units.
