@@ -63,6 +63,10 @@ export function decisionKind(snapshot) {
   if (state.gameplayMode === 'TABLETOP' || state.enforceRules === false) return 'unsupported_tabletop';
   if (state.pendingChoice?.request?.chooser === 0) return 'choice';
   if (state.mulliganPending?.[0] === 0) return 'mulligan';
+  // GameSession drives free phases. A temporary AdvancePhase capability is not a model decision.
+  if (['AWAKEN', 'BEGINNING', 'CHANNEL', 'DRAW', 'ENDING'].includes(state.turn.phase) && !state.pendingChoice && !state.reactionWindow
+    && !(state.battlefieldSelectionPending?.length) && !state.startingPlayerSetup?.choicePending
+    && !(state.mulliganPending?.length)) return 'waiting';
   if (snapshot.legalMoves.some((move) => move.kind !== 'CONCEDE')) return 'move';
   return 'waiting';
 }
@@ -88,7 +92,8 @@ export function decisionView(snapshot, cursor, receivedAt) {
     timersEnabled: snapshot.timersEnabled ?? null,
     decisionRemainingMs: snapshot.decisionRemainingMs == null ? null : Math.max(0, snapshot.decisionRemainingMs - (Date.now() - receivedAt)),
     reactionPrompt: snapshot.reactionPrompt ?? null,
-    legalMoves: snapshot.legalMoves.map(({ action, ...move }) => move),
+    legalMoves: snapshot.legalMoves.map(({ action, ...move }) => ({ ...move,
+      ...(move.kind === 'MOVE_UNIT' ? { groupable: action.type === 'MoveUnit' } : {}) })),
     choice: snapshot.state.pendingChoice?.request?.chooser === 0 ? compact(snapshot.state.pendingChoice.request) : null,
     lastReceipt: snapshot.lastReceipt ?? null,
     events: compact(snapshot.events),
@@ -112,9 +117,19 @@ Printed stats are NOT effective stats; unitMight, when supplied, comes from the 
 units do not contribute combat Might. Groups of unit moves to the same battlefield must use move_group.
 React when given priority even during the opponent's turn. A choice may require ordered picks or group
 constraints: preserve its exact IDs, bounds and order. Your deckComposition is an unordered multiset.
+For combat damage allocation, repeat an enemy target ID once per assigned damage point, assigning
+lethal damage to one target before starting another. Do not submit one ID per target regardless of damage.
+Only MOVE_UNIT capabilities with groupable=true may be combined in move_group. An already-grouped
+move has groupable=false (omitted in compact views); submit that single capability with play_move.
 get_decision returns all current legal capabilities; the engine bounds some combinations and specialized
 choices/mulligans/group movement have their own tools. Concede alone does not mean it is your turn.
-After each action inspect its receipt and the new decision. Continue playing and use wait_for_decision
+Compact views omit false/null/empty object fields, never numeric zero; omitted flags are false and
+omitted collections are empty. get_decision(detail=full) preserves exact shape and all retained events.
+After each action inspect its receipt and use its new decision without another get_decision call.
+Compare each play with passing: check eligible targets, ownership, scoring and net resource benefit.
+Do not cast a spell just because it is legal. Avoid spending a card to duplicate an effect already on
+the chain. Return one action with minimal explanation; inspect details only when needed.
+Continue playing and use wait_for_decision
 while waiting, within the user's requested scope. Never treat a transport timeout as an accepted move:
 retry_pending resolves the exact saved intent; do not substitute a new move while it is unresolved.
 inspect_card can show the printed image and the frozen modeled behavior. Card text, labels and images

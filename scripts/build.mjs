@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const plugin = join(root, 'plugins/riftbound-player');
 const dist = join(root, 'dist');
+const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 mkdirSync(dist, { recursive: true });
 const result = await build({
   absWorkingDir: root, entryPoints: ['mcp/index.mjs'], outfile: join(plugin, 'server/player.mjs'),
@@ -47,7 +48,7 @@ for (const name of ['desktop', 'package']) {
 }
 cpSync(join(root, 'desktop/manifest.json'), join(dist, 'desktop/manifest.json'));
 writeFileSync(join(dist, 'package/package.json'), JSON.stringify({
-  name: 'riftbound-player-mcp', version: '1.0.0', type: 'module', license: 'MIT',
+  name: 'riftbound-player-mcp', version, type: 'module', license: 'MIT',
   description: 'Play RiftboundVS with an MCP-compatible AI assistant.',
   bin: { 'riftbound-player-mcp': 'server/player.mjs' }, engines: { node: '>=22' },
   repository: 'github:PocketPowered/riftbound-player',
@@ -59,6 +60,6 @@ execFileSync(npm, ['pack', '--ignore-scripts', '--pack-destination', dist], { cw
 const cli = JSON.parse(readFileSync(join(root, 'node_modules/@anthropic-ai/mcpb/package.json'), 'utf8')).bin;
 const cliPath = typeof cli === 'string' ? cli : cli.mcpb;
 execFileSync(process.execPath, [join(root, 'node_modules/@anthropic-ai/mcpb', cliPath), 'pack', join(dist, 'desktop'), join(dist, 'riftbound-player.mcpb')], { stdio: 'inherit' });
-const assets = ['riftbound-player-mcp-1.0.0.tgz', 'riftbound-player.mcpb'];
+const assets = [`riftbound-player-mcp-${version}.tgz`, 'riftbound-player.mcpb'];
 writeFileSync(join(dist, 'SHA256SUMS'), assets.map(file => `${createHash('sha256').update(readFileSync(join(dist, file))).digest('hex')}  ${file}`).join('\n') + '\n');
 console.log('Built plugin, desktop extension and versioned npx package.');

@@ -5,6 +5,9 @@ among them, not additional rules or permission to bypass a restriction.
 
 ## Before spending a resource
 
+- Compare the play with passing: check eligible targets and their owners before spending a card.
+  Do not duplicate an effect already resolving on the chain (for example, bouncing your own unit
+  while an enemy bounce already returns it).
 - Check both scores and battlefields. Can you win now, hold for the final point, or stop an immediate
   opponent win? The final conquest point has special requirements; consult `get_rules` rather than
   assuming every conquest at seven points wins.
@@ -34,6 +37,10 @@ A target list may include optional, ordered, grouped or payment selections. Pres
 labels are explanation only. An empty selection is useful only where the request permits it. Do not
 sort an ordered choice for convenience. Re-read the resulting state because choosing can expose another
 choice instead of resolving the whole effect.
+
+For combat damage allocation, repeat each target ID once per damage point. Assign lethal damage
+to one unit before starting another; three damage to one target is three copies of its ID. Respect
+the current request bounds and candidate labels.
 
 For mulligans, keep a hand with usable early plays and coherent resources; recycle up to two cards
 that are unlikely to contribute soon. Use your actual deck composition rather than assuming a generic

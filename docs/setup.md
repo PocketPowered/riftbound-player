@@ -90,3 +90,11 @@ Private credentials and the move journal live in `.config/riftbound-player-mcp/<
 under your home directory. Keep it private; deleting it loses that guest's seats. This identity is
 separate from your website account and can use public decks. Your AI provider handles model usage,
 limits and charges. This MCP collects no model API key.
+
+## Optional persistent Codex runner
+
+After cloning this repository and running `npm ci --prefix mcp --ignore-scripts`, see
+[the runner guide](../mcp/README.md#persistent-codex-runner-experimental). It uses the installed Codex
+CLI and existing sign-in, asks the model only for real decisions, and supports time/action limits.
+Each model receives its own private player view; use a separate profile for each opponent.
+The runner is a source-checkout tool, separate from the bundled desktop extension.

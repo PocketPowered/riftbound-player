@@ -10,6 +10,14 @@ const admission = z.object({ gameId: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/), 
 const ticketResponse = z.object({ ticket: z.string().min(1), webSocketBaseUrl: z.string().nullable().optional() });
 const decksResponse = z.object({ decks: z.array(z.object({ id: z.string(), name: z.string(), domains: z.array(z.string()), legend_id: z.string(), champion_id: z.string() })) });
 
+export class DecisionError extends Error {
+  constructor(message, code, decision) {
+    super(message);
+    this.code = code;
+    this.decision = decision;
+  }
+}
+
 function waitForChange(events, timeoutMs) {
   return new Promise((resolve) => {
     const done = () => { clearTimeout(timer); events.off('change', done); resolve(); };
@@ -247,7 +255,10 @@ export class PlayerClient {
       if (remaining <= 0) break;
       await waitForChange(connection.events, Math.min(remaining, 2000));
     } while (Date.now() < deadline);
-    return { timedOut: true, ...connection.view() };
+    // Waiting is host work. Do not make an idle model reread the same board and card text.
+    const view = connection.view();
+    return { timedOut: true, gameId, cursor: view.cursor, seq: view.seq, decision: view.decision,
+      pendingIntent: view.pendingIntent, decisionRemainingMs: view.decisionRemainingMs };
   }
 
   async act(gameId, seq, fields) {
@@ -255,14 +266,15 @@ export class PlayerClient {
     if (connection.game.pending) throw new Error('An action is still unresolved. Call retry_pending first.');
     await connection.connect();
     const snapshot = connection.snapshot;
-    if (!snapshot || connection.status !== 'ready' || snapshot.seq !== seq) throw new Error('Stale or unavailable decision. Call get_decision again.');
+    if (!snapshot || connection.status !== 'ready' || snapshot.seq !== seq) throw new DecisionError('Stale or unavailable decision. Use the attached decision.', 'stale_decision', connection.view());
     if (decisionKind(snapshot) === 'unsupported_tabletop') throw new Error('Agent play supports enforced games only.');
-    if (fields.type === 'PerformLegalMove' && !snapshot.legalMoves.some((move) => move.id === fields.moveId)) throw new Error('Move is not in this decision.');
+    if (fields.type === 'PerformLegalMove' && !snapshot.legalMoves.some((move) => move.id === fields.moveId)) throw new DecisionError('Move is not in this decision.', 'invalid_move', connection.view());
     if (fields.type === 'PerformLegalMoveGroup') {
       const moves = fields.moveIds.map((id) => snapshot.legalMoves.find((move) => move.id === id));
-      if (moves.some((move) => move?.kind !== 'MOVE_UNIT') || new Set(moves.map((move) => move.targetBattlefieldId)).size !== 1) throw new Error('Choose unit moves to one battlefield.');
+      if (moves.some((move) => move?.action.type !== 'MoveUnit') || new Set(moves.map((move) => move.targetBattlefieldId)).size !== 1
+        || new Set(moves.map((move) => move.action.instanceId)).size !== moves.length) throw new DecisionError('Choose distinct individual unit moves to one battlefield; play an existing group with play_move.', 'invalid_group', connection.view());
     }
-    if (fields.type === 'PerformChoice' && snapshot.state.pendingChoice?.request?.requestId !== fields.requestId) throw new Error('Choice is no longer current.');
+    if (fields.type === 'PerformChoice' && snapshot.state.pendingChoice?.request?.requestId !== fields.requestId) throw new DecisionError('Choice is no longer current.', 'stale_choice', connection.view());
     if (fields.type === 'PerformMulligan' && decisionKind(snapshot) !== 'mulligan') throw new Error('It is not your mulligan decision.');
     connection.game.pending = { ...fields, baseSeq: seq, intentId: randomUUID() };
     this.store.save();

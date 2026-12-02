@@ -1,6 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { rulesPrimer } from './view.mjs';
+import { compactDecision } from './presentation.mjs';
+import { DecisionError } from './client.mjs';
 
 const gameId = z.string().regex(/^[A-Za-z0-9_-]{1,32}$/).describe('Game code returned by create_game or join_game.');
 const seq = z.number().int().min(-1).describe('Exact seq from the latest decision; -1 is the initial position.');
@@ -9,7 +11,7 @@ const picks = z.array(id).max(200);
 const text = (value) => ({ content: [{ type: 'text', text: JSON.stringify(value) }] });
 
 export function createServer(client) {
-  const server = new McpServer({ name: 'riftbound-player', version: '1.0.0' }, { instructions: rulesPrimer });
+  const server = new McpServer({ name: 'riftbound-player', version: '1.1.0' }, { instructions: rulesPrimer });
   let tail = Promise.resolve();
   function tool(name, description, schema, readOnly, handler, raw = false) {
     server.registerTool(name, {
@@ -19,8 +21,10 @@ export function createServer(client) {
       const result = tail.then(async () => {
         try {
           const result = await handler(args);
-          return raw ? result : text(result);
+          return raw ? result : text(args.detail === 'full' ? result : compactDecision(result));
         } catch (error) {
+          if (error instanceof DecisionError) return { isError: true, ...text({ error: error.code,
+            message: error.message, decision: compactDecision(error.decision) }) };
           return { isError: true, content: [{ type: 'text', text: error instanceof z.ZodError
             ? 'The service returned an incompatible response. No unvalidated payload was exposed.'
             : error instanceof Error ? error.message : 'Player request failed.' }] };
@@ -41,7 +45,7 @@ export function createServer(client) {
     game_id: gameId, deck_id: z.string().uuid().optional(),
   }, false, (args) => client.join(args));
   tool('get_decision', 'Read your current private view, legal move IDs, choices, card text, recent events and deadline. Player 0 is always you. Reconnects as needed. Use inspect_card for optional art/full modeled behavior.', {
-    game_id: gameId,
+    game_id: gameId, detail: z.enum(['compact', 'full']).default('compact').describe('Compact omits false/null/empty object fields and keeps three recent event batches. Full preserves exact fields and all retained history.'),
   }, true, ({ game_id }) => client.decision(game_id));
   tool('wait_for_decision', 'Wait up to 25 seconds for a new actionable decision (including reactions/choices) or game end. Pass the previous cursor; repeat if timedOut. Do not submit moves while waiting or rely on MCP to wake a stopped host.', {
     game_id: gameId, after_cursor: z.string().optional(), timeout_ms: z.number().int().min(0).max(25_000).default(20_000),
@@ -49,7 +53,7 @@ export function createServer(client) {
   tool('play_move', 'Play one exact legal move ID from the latest decision, including pass/setup/ability moves. Returns the receipt and updated decision. If outcome is pending, call retry_pending.', {
     game_id: gameId, seq, move_id: id,
   }, false, ({ game_id, seq, move_id }) => client.act(game_id, seq, { type: 'PerformLegalMove', moveId: move_id }));
-  tool('move_group', 'Move two or more units together as ONE atomic move to the same battlefield. Supply the corresponding distinct MOVE_UNIT capability IDs from one decision; do not send individual moves sequentially.', {
+  tool('move_group', 'Move two or more units together as ONE atomic move to the same battlefield. Supply distinct MOVE_UNIT capability IDs with groupable=true from one decision; use play_move for an already-grouped capability.', {
     game_id: gameId, seq, move_ids: z.array(id).min(2).max(200).refine((ids) => new Set(ids).size === ids.length, 'Move IDs must be distinct'),
   }, false, ({ game_id, seq, move_ids }) => client.act(game_id, seq, { type: 'PerformLegalMoveGroup', moveIds: move_ids }));
   tool('answer_choice', 'Answer your current target, payment, mode, optional effect, allocation or ordering choice. Use candidate IDs exactly, respecting min/max/group constraints and required ordering. The engine validates the selection.', {

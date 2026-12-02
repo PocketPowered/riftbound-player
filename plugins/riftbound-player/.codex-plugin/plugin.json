@@ -1,6 +1,6 @@
 {
   "name": "riftbound-player",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Play a RiftboundVS seat through the player MCP, with fair information, decision recovery and optional card-art inspection.",
   "author": {
     "name": "PocketPowered"

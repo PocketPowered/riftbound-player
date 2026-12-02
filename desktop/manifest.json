@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "riftbound-player",
   "display_name": "Riftbound Player",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Play RiftboundVS through your own private player seat, with legal moves and optional card images.",
   "author": {
     "name": "PocketPowered"
