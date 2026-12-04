@@ -11,12 +11,12 @@ test('real stdio MCP initializes, discovers tools and reads rules without signin
   const directory = mkdtempSync(join(tmpdir(), 'riftbound-mcp-stdio-'));
   const client = new Client({ name: 'player-test', version: '1.0.0' });
   const transport = new StdioClientTransport({ command: process.execPath,
-    args: [fileURLToPath(new URL(process.env.RIFTBOUND_TEST_ENTRY || '../index.mjs', import.meta.url))],
+    args: [fileURLToPath(new URL('../index.mjs', import.meta.url))],
     env: { PATH: process.env.PATH, RIFTBOUND_DATA_DIR: directory, RIFTBOUND_PROFILE: 'test' }, stderr: 'pipe' });
   try {
     await client.connect(transport);
     const tools = (await client.listTools()).tools;
-    assert.equal(tools.length, 14);
+    assert.equal(tools.length, 15);
     assert(tools.some((tool) => tool.name === 'inspect_card' && tool.inputSchema.properties.include_image));
     assert(!tools.some((tool) => /scenario|full_state|tabletop/.test(tool.name)));
     const rules = await client.callTool({ name: 'get_rules', arguments: {} });
@@ -34,4 +34,27 @@ test('real stdio MCP initializes, discovers tools and reads rules without signin
     assert.equal(existsSync(resolve(directory, 'test/process.lock')), false);
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+
+test('counted damage MCP validates freshness and expands without changing tactical choices', async () => {
+  const { createServer } = await import('../server.mjs');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const sent = [];
+  const decision = { gameId: 'TEST', seq: 4, decision: 'choice',
+    choice: { requestId: 'damage', min: 7, max: 7, candidates: [{ id: 'a' }, { id: 'b' }] },
+    position: { pendingChoice: { purpose: { type: 'com.pocketpowered.riftboundvs.engine.resolution.ChoicePurpose.AssignCombatDamage' } } } };
+  const server = createServer({ decision: async () => decision, act: async (...args) => { sent.push(args); return { outcome: 'accepted' }; } });
+  const client = new Client({ name: 'count-test', version: '1' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a); await client.connect(b);
+  try {
+    const args = { game_id: 'TEST', seq: 4, request_id: 'damage', allocations: [{ targetId: 'a', damage: 4 }, { targetId: 'b', damage: 3 }] };
+    assert.equal((await client.callTool({ name: 'assign_damage', arguments: args })).isError, undefined);
+    assert.deepEqual(sent[0][2].picks, ['a', 'a', 'a', 'a', 'b', 'b', 'b']);
+    const stale = await client.callTool({ name: 'assign_damage', arguments: { ...args, seq: 3 } });
+    assert.equal(JSON.parse(stale.content[0].text).error, 'stale_decision');
+    assert.equal((await client.callTool({ name: 'assign_damage', arguments: { ...args, allocations: [{ targetId: 'a', damage: 6 }] } })).isError, true);
+    assert.equal(sent.length, 1);
+  } finally { await client.close(); await server.close(); }
 });

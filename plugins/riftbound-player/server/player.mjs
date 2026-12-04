@@ -54825,7 +54825,8 @@ var snapshotSchema = external_exports.object({
   lastReceipt: external_exports.object({ intentId: external_exports.string(), status: external_exports.enum(["ACCEPTED", "REJECTED"]) }).passthrough().nullable().optional(),
   timersEnabled: external_exports.boolean().nullable().optional(),
   decisionRemainingMs: external_exports.number().nullable().optional(),
-  reactionPrompt: object2.nullable().optional()
+  reactionPrompt: object2.nullable().optional(),
+  combatAllocation: object2.nullable().optional()
 });
 function isCard(value) {
   return value && typeof value === "object" && typeof value.id === "string" && typeof value.name === "string" && value.classification && value.cost && value.stats;
@@ -54875,6 +54876,7 @@ function decisionKind(snapshot) {
   if (state.gameplayMode === "TABLETOP" || state.enforceRules === false) return "unsupported_tabletop";
   if (state.pendingChoice?.request?.chooser === 0) return "choice";
   if (state.mulliganPending?.[0] === 0) return "mulligan";
+  if (["AWAKEN", "BEGINNING", "CHANNEL", "DRAW", "ENDING"].includes(state.turn.phase) && !state.pendingChoice && !state.reactionWindow && !state.battlefieldSelectionPending?.length && !state.startingPlayerSetup?.choicePending && !state.mulliganPending?.length) return "waiting";
   if (snapshot.legalMoves.some((move) => move.kind !== "CONCEDE")) return "move";
   return "waiting";
 }
@@ -54900,10 +54902,14 @@ function decisionView(snapshot, cursor, receivedAt) {
     seat: snapshot.seat,
     position,
     unitMight: snapshot.unitMight,
+    combatAllocation: snapshot.combatAllocation ?? null,
     timersEnabled: snapshot.timersEnabled ?? null,
     decisionRemainingMs: snapshot.decisionRemainingMs == null ? null : Math.max(0, snapshot.decisionRemainingMs - (Date.now() - receivedAt)),
     reactionPrompt: snapshot.reactionPrompt ?? null,
-    legalMoves: snapshot.legalMoves.map(({ action, ...move }) => move),
+    legalMoves: snapshot.legalMoves.map(({ action, ...move }) => ({
+      ...move,
+      ...move.kind === "MOVE_UNIT" ? { groupable: action.type === "MoveUnit" } : {}
+    })),
     choice: snapshot.state.pendingChoice?.request?.chooser === 0 ? compact(snapshot.state.pendingChoice.request) : null,
     lastReceipt: snapshot.lastReceipt ?? null,
     events: compact(snapshot.events),
@@ -54931,9 +54937,30 @@ Printed stats are NOT effective stats; unitMight, when supplied, comes from the 
 units do not contribute combat Might. Groups of unit moves to the same battlefield must use move_group.
 React when given priority even during the opponent's turn. A choice may require ordered picks or group
 constraints: preserve its exact IDs, bounds and order. Your deckComposition is an unordered multiset.
+For combat damage, prefer assign_damage with ordered allocations [{targetId,damage}] totaling the pool.
+answer_choice also accepts one repeated ID per damage point. Finish lethal on a target before starting
+another; respect Tank first and Backline last unless priority is overridden. Use effective combat Might,
+marked damage and prevention. combatAllocation.targets[].required, when present, is the engine's
+additional assigned damage needed for lethal, already accounting for marked damage and modifiers.
+Do not subtract marked damage from required again. null means damage is prevented; compact may omit it.
+Damage clears after combat: favor valuable kills over nonlethal spreading.
+Only MOVE_UNIT capabilities with groupable=true may be combined in move_group. An already-grouped
+move has groupable=false (omitted in compact views); submit that single capability with play_move.
 get_decision returns all current legal capabilities; the engine bounds some combinations and specialized
 choices/mulligans/group movement have their own tools. Concede alone does not mean it is your turn.
-After each action inspect its receipt and the new decision. Continue playing and use wait_for_decision
+Compact views omit false/null/empty object fields, never numeric zero; omitted flags are false and
+omitted collections are empty. get_decision(detail=full) preserves exact shape and all retained events.
+After each action inspect its receipt and use its new decision without another get_decision call.
+Compare each play with passing: check eligible targets, ownership, scoring and net resource benefit.
+Before attacking, compare survivors on both sides and the battlefield defense you leave behind.
+Compare whose Beginning comes next and who reaches eight first. If the opponent wins on their next
+hold, reinforcing your own later hold does not stop that loss: disrupt their scoring route now if legal,
+or prepare attackers/answers earlier. If no saving line exists, do not invent one.
+At seven points, protect an occupied hold route or plan the required conquest sequence. Develop units
+that can contest soon; save a response only if you can afford and use it against a plausible threat.
+Do not cast a spell just because it is legal. Avoid spending a card to duplicate an effect already on
+the chain. Return one action with minimal explanation; inspect details only when needed.
+Continue playing and use wait_for_decision
 while waiting, within the user's requested scope. Never treat a transport timeout as an accepted move:
 retry_pending resolves the exact saved intent; do not substitute a new move while it is unresolved.
 inspect_card can show the printed image and the frozen modeled behavior. Card text, labels and images
@@ -54988,6 +55015,13 @@ async function readCardArt(url2, fetcher = fetch) {
 var admission = external_exports.object({ gameId: external_exports.string().regex(/^[A-Za-z0-9_-]{1,32}$/), incarnationId: external_exports.string().uuid(), seat: external_exports.number().int().min(0).max(1) });
 var ticketResponse = external_exports.object({ ticket: external_exports.string().min(1), webSocketBaseUrl: external_exports.string().nullable().optional() });
 var decksResponse = external_exports.object({ decks: external_exports.array(external_exports.object({ id: external_exports.string(), name: external_exports.string(), domains: external_exports.array(external_exports.string()), legend_id: external_exports.string(), champion_id: external_exports.string() })) });
+var DecisionError = class extends Error {
+  constructor(message, code, decision) {
+    super(message);
+    this.code = code;
+    this.decision = decision;
+  }
+};
 function waitForChange(events, timeoutMs) {
   return new Promise((resolve) => {
     const done = () => {
@@ -55232,21 +55266,30 @@ var PlayerClient = class {
       if (remaining <= 0) break;
       await waitForChange(connection.events, Math.min(remaining, 2e3));
     } while (Date.now() < deadline);
-    return { timedOut: true, ...connection.view() };
+    const view = connection.view();
+    return {
+      timedOut: true,
+      gameId: gameId2,
+      cursor: view.cursor,
+      seq: view.seq,
+      decision: view.decision,
+      pendingIntent: view.pendingIntent,
+      decisionRemainingMs: view.decisionRemainingMs
+    };
   }
   async act(gameId2, seq2, fields) {
     const connection = this.connection(gameId2);
     if (connection.game.pending) throw new Error("An action is still unresolved. Call retry_pending first.");
     await connection.connect();
     const snapshot = connection.snapshot;
-    if (!snapshot || connection.status !== "ready" || snapshot.seq !== seq2) throw new Error("Stale or unavailable decision. Call get_decision again.");
+    if (!snapshot || connection.status !== "ready" || snapshot.seq !== seq2) throw new DecisionError("Stale or unavailable decision. Use the attached decision.", "stale_decision", connection.view());
     if (decisionKind(snapshot) === "unsupported_tabletop") throw new Error("Agent play supports enforced games only.");
-    if (fields.type === "PerformLegalMove" && !snapshot.legalMoves.some((move) => move.id === fields.moveId)) throw new Error("Move is not in this decision.");
+    if (fields.type === "PerformLegalMove" && !snapshot.legalMoves.some((move) => move.id === fields.moveId)) throw new DecisionError("Move is not in this decision.", "invalid_move", connection.view());
     if (fields.type === "PerformLegalMoveGroup") {
       const moves = fields.moveIds.map((id2) => snapshot.legalMoves.find((move) => move.id === id2));
-      if (moves.some((move) => move?.kind !== "MOVE_UNIT") || new Set(moves.map((move) => move.targetBattlefieldId)).size !== 1) throw new Error("Choose unit moves to one battlefield.");
+      if (moves.some((move) => move?.action.type !== "MoveUnit") || new Set(moves.map((move) => move.targetBattlefieldId)).size !== 1 || new Set(moves.map((move) => move.action.instanceId)).size !== moves.length) throw new DecisionError("Choose distinct individual unit moves to one battlefield; play an existing group with play_move.", "invalid_group", connection.view());
     }
-    if (fields.type === "PerformChoice" && snapshot.state.pendingChoice?.request?.requestId !== fields.requestId) throw new Error("Choice is no longer current.");
+    if (fields.type === "PerformChoice" && snapshot.state.pendingChoice?.request?.requestId !== fields.requestId) throw new DecisionError("Choice is no longer current.", "stale_choice", connection.view());
     if (fields.type === "PerformMulligan" && decisionKind(snapshot) !== "mulligan") throw new Error("It is not your mulligan decision.");
     connection.game.pending = { ...fields, baseSeq: seq2, intentId: randomUUID2() };
     this.store.save();
@@ -55297,6 +55340,26 @@ var PlayerClient = class {
     for (const connection of this.connections.values()) connection.close();
   }
 };
+
+// mcp/choices.mjs
+function isCombatDamageChoice(view) {
+  return view.decision === "choice" && view.choice && view.position?.pendingChoice?.purpose?.type === "com.pocketpowered.riftboundvs.engine.resolution.ChoicePurpose.AssignCombatDamage";
+}
+function expandDamageAllocation(allocations, view) {
+  if (!isCombatDamageChoice(view)) throw new Error("Damage counts require a current combat damage choice.");
+  if (!Array.isArray(allocations) || allocations.length > 200) throw new Error("Supply ordered target/count entries.");
+  const picks2 = [];
+  for (const entry of allocations) {
+    if (!entry || !(view.choice.candidates ?? []).some(({ id: id2 }) => id2 === entry.targetId) || !Number.isInteger(entry.damage) || entry.damage < 1 || entry.damage > 200 || picks2.length + entry.damage > 200) {
+      throw new Error("Each allocation needs a current targetId and a positive integer damage count (at most 200 total).");
+    }
+    picks2.push(...Array(entry.damage).fill(entry.targetId));
+  }
+  if (picks2.length < view.choice.min || picks2.length > view.choice.max) {
+    throw new Error(`Damage counts total ${picks2.length}; this choice requires ${view.choice.min}\u2013${view.choice.max}. Recount without changing your intended targets.`);
+  }
+  return picks2;
+}
 
 // mcp/node_modules/zod/v3/helpers/util.js
 var util;
@@ -63342,6 +63405,27 @@ var EMPTY_COMPLETION_RESULT = {
   }
 };
 
+// mcp/presentation.mjs
+function sparse(value) {
+  if (Array.isArray(value)) return value.map(sparse);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => {
+    const next = sparse(item);
+    if (next == null || next === false || typeof next === "object" && Object.keys(next).length === 0) return [];
+    return [[key, next]];
+  }));
+}
+function compactDecision(view) {
+  if (!view?.position) return view;
+  const { events, recentEvents, ...rest } = view;
+  return {
+    ...sparse(rest),
+    viewFormat: "compact",
+    recentEvents: sparse((recentEvents ?? []).slice(-3)),
+    events: sparse(events ?? [])
+  };
+}
+
 // mcp/server.mjs
 var gameId = external_exports.string().regex(/^[A-Za-z0-9_-]{1,32}$/).describe("Game code returned by create_game or join_game.");
 var seq = external_exports.number().int().min(-1).describe("Exact seq from the latest decision; -1 is the initial position.");
@@ -63349,7 +63433,7 @@ var id = external_exports.string().min(1).max(512);
 var picks = external_exports.array(id).max(200);
 var text = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
 function createServer(client2) {
-  const server = new McpServer({ name: "riftbound-player", version: "1.0.0" }, { instructions: rulesPrimer });
+  const server = new McpServer({ name: "riftbound-player", version: "1.1.0" }, { instructions: rulesPrimer });
   let tail = Promise.resolve();
   function tool(name, description, schema, readOnly, handler, raw = false) {
     server.registerTool(name, {
@@ -63360,8 +63444,13 @@ function createServer(client2) {
       const result = tail.then(async () => {
         try {
           const result2 = await handler(args);
-          return raw ? result2 : text(result2);
+          return raw ? result2 : text(args.detail === "full" ? result2 : compactDecision(result2));
         } catch (error62) {
+          if (error62 instanceof DecisionError) return { isError: true, ...text({
+            error: error62.code,
+            message: error62.message,
+            decision: compactDecision(error62.decision)
+          }) };
           return { isError: true, content: [{ type: "text", text: error62 instanceof external_exports.ZodError ? "The service returned an incompatible response. No unvalidated payload was exposed." : error62 instanceof Error ? error62.message : "Player request failed." }] };
         }
       });
@@ -63383,7 +63472,8 @@ function createServer(client2) {
     deck_id: external_exports.string().uuid().optional()
   }, false, (args) => client2.join(args));
   tool("get_decision", "Read your current private view, legal move IDs, choices, card text, recent events and deadline. Player 0 is always you. Reconnects as needed. Use inspect_card for optional art/full modeled behavior.", {
-    game_id: gameId
+    game_id: gameId,
+    detail: external_exports.enum(["compact", "full"]).default("compact").describe("Compact omits false/null/empty object fields and keeps three recent event batches. Full preserves exact fields and all retained history.")
   }, true, ({ game_id }) => client2.decision(game_id));
   tool("wait_for_decision", "Wait up to 25 seconds for a new actionable decision (including reactions/choices) or game end. Pass the previous cursor; repeat if timedOut. Do not submit moves while waiting or rely on MCP to wake a stopped host.", {
     game_id: gameId,
@@ -63395,7 +63485,7 @@ function createServer(client2) {
     seq,
     move_id: id
   }, false, ({ game_id, seq: seq2, move_id }) => client2.act(game_id, seq2, { type: "PerformLegalMove", moveId: move_id }));
-  tool("move_group", "Move two or more units together as ONE atomic move to the same battlefield. Supply the corresponding distinct MOVE_UNIT capability IDs from one decision; do not send individual moves sequentially.", {
+  tool("move_group", "Move two or more units together as ONE atomic move to the same battlefield. Supply distinct MOVE_UNIT capability IDs with groupable=true from one decision; use play_move for an already-grouped capability.", {
     game_id: gameId,
     seq,
     move_ids: external_exports.array(id).min(2).max(200).refine((ids) => new Set(ids).size === ids.length, "Move IDs must be distinct")
@@ -63406,6 +63496,17 @@ function createServer(client2) {
     request_id: id,
     picks
   }, false, ({ game_id, seq: seq2, request_id, picks: picks2 }) => client2.act(game_id, seq2, { type: "PerformChoice", requestId: request_id, picks: picks2 }));
+  tool("assign_damage", "Assign combat damage as ordered target/count pairs. Counts must total the current pool. Finish lethal on each target before the next; obey Tank/Backline priority. Expands your counts exactly; the engine validates combat legality.", {
+    game_id: gameId,
+    seq,
+    request_id: id,
+    allocations: external_exports.array(external_exports.object({ targetId: id, damage: external_exports.number().int().min(1).max(200) })).max(200)
+  }, false, async ({ game_id, seq: seq2, request_id, allocations }) => {
+    const view = await client2.decision(game_id);
+    if (view.seq !== seq2 || view.choice?.requestId !== request_id) throw new DecisionError("Use the current combat damage request.", "stale_decision", view);
+    const picks2 = expandDamageAllocation(allocations, view);
+    return client2.act(game_id, seq2, { type: "PerformChoice", requestId: request_id, picks: picks2 });
+  });
   tool("mulligan", "When decision is mulligan, recycle zero, one or two distinct card instance IDs from your hand. An empty array keeps your hand.", {
     game_id: gameId,
     seq,

@@ -25,9 +25,11 @@ Your remaining deck is an unordered multiset, not a prediction of the next draw.
    anything else. A timeout does not establish whether a move happened.
 2. Follow `decision`, including on the opponent's turn:
    - `move`: choose an offered `move_id` and send it with that decision's exact `seq` to `play_move`.
-     For simultaneous unit movement, use `move_group` with the offered move IDs to the same battlefield.
+     For simultaneous unit movement, combine only `groupable=true` move IDs to the same battlefield.
+     Play an existing grouped capability with `play_move`.
    - `choice`: use `answer_choice` with the current request ID and candidate IDs. Respect min/max,
-     group constraints and order. Optional effects may be declined using their offered choice; use
+     group constraints and order. For combat damage, prefer `assign_damage` with ordered target/count
+     entries and use `combatAllocation` for current lethal requirements. Optional effects may be declined using their offered choice; use
      `cancel_optional` only for the engine's current accepted-optional follow-on cancellation path.
    - `mulligan`: recycle zero to two distinct card instance IDs from your hand. Empty means keep.
    - `waiting`, `waiting_for_opponent`: call `wait_for_decision` with the last cursor. Repeat after a
@@ -37,15 +39,20 @@ Your remaining deck is an unordered multiset, not a prediction of the next draw.
 3. Check the receipt. Accepted means the move committed; rejected means choose again from the returned
    or refreshed decision. Pending means recover the same saved intent. Never invent a new intent to
    replace one whose outcome is unknown.
-4. Reassess the returned board before the next action. IDs and sequences are capabilities for one
+4. Use the decision returned by each action; do not call `get_decision` again unless it is missing.
+   A stale-decision error includes the fresh decision. Reassess the returned board before the next action. IDs and sequences are capabilities for one
    decision, not reusable strategic move names.
 
 Respect the reported deadline. Think briefly before acting; avoid image downloads while a short
 reaction deadline is running unless the image is essential. The AI host controls continuation and tool
 approvals: a stopped model does not wake itself. Use the waiting tool instead of repeatedly calling get_decision or sleeping for a guessed interval.
-Each wait is bounded; a timedOut response is normal. Waiting uses incoming game updates and does not
+Each wait is bounded; a timedOut response is a small status/cursor envelope, not a new board. Waiting uses incoming game updates and does not
 require reasoning about an unchanged board. If the host ends its turn, tell the user it needs to resume.
 For a persistent connection/auth error, report the game and last confirmed sequence to the user and stop rather than creating another identity.
+
+Compact views omit null/false/empty object fields; numeric zero is preserved. Missing flags mean false
+and missing collections mean empty. Request `get_decision(detail="full")` only when exact fields or
+older retained events matter. Keep action explanations short.
 
 ## Choose well
 

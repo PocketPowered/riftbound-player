@@ -16,7 +16,9 @@ import { permittedArtUrl, readCardArt } from '../art.mjs';
 const incarnationId = '72595f98-8ed3-4329-9434-c31bfe1e66ad';
 const card = (id) => ({ id, name: id, classification: { type: 'UNIT' }, cost: { energy: 1 }, stats: { might: 2 }, abilities: [] });
 const instance = (id) => ({ instanceId: `i-${id}`, card: card(id), ownerId: 0 });
-const move = (id, kind = 'ADVANCE_PHASE') => ({ id, kind, label: id, action: { type: 'AdvancePhase', playerId: 0 } });
+const move = (id, kind = 'ADVANCE_PHASE') => ({ id, kind, label: id, action: kind === 'MOVE_UNIT'
+  ? { type: 'MoveUnit', playerId: 0, instanceId: id, battlefieldId: 'battlefield' }
+  : { type: 'AdvancePhase', playerId: 0 } });
 function snapshot() {
   return {
     type: 'Snapshot', seat: 0, seq: -1,
@@ -118,7 +120,10 @@ test('off-turn concede does not wake wait; a reaction does', async (t) => {
   const f = await fixture(t); await f.client.create({ request_id: randomUUID() });
   const waiting = snapshot(); waiting.state.turn.activePlayer = 1; waiting.legalMoves = [move('concede', 'CONCEDE')]; f.set(waiting);
   const before = await f.client.decision('TEST1'); assert.equal(before.decision, 'waiting');
-  assert.equal((await f.client.wait('TEST1', before.cursor, 10)).timedOut, true);
+  const idle = await f.client.wait('TEST1', before.cursor, 10);
+  assert.equal(idle.timedOut, true);
+  assert.equal(idle.position, undefined); assert.equal(idle.cards, undefined);
+  assert.equal(idle.cursor, before.cursor); assert.equal(idle.decision, 'waiting');
   const promise = f.client.wait('TEST1', before.cursor, 1000); f.set({ ...waiting, seq: 0, legalMoves: [move('pass-response', 'CLOSE_REACTION_WINDOW')] });
   const reaction = await promise; assert.equal(reaction.decision, 'move'); assert.equal(reaction.position.turn.activePlayer, 1);
 });
@@ -216,4 +221,32 @@ test('an unknown receipt cannot acknowledge or discard an unresolved intent', as
   const result = await f.client.act('TEST1', -1, { type: 'PerformLegalMove', moveId: 'pass' });
   assert.equal(result.outcome, 'pending'); assert(f.store.data.games.TEST1.pending);
   await assert.rejects(f.client.retry('TEST1'), /Invalid player snapshot/);
+});
+
+test('server-driven free phases wait without hiding reactions, choices or setup', () => {
+  const raw = snapshot(); raw.state.turn.phase = 'BEGINNING';
+  assert.equal(decisionKind(raw), 'waiting');
+  raw.state.reactionWindow = { priorityPlayer: 0 };
+  assert.equal(decisionKind(raw), 'move');
+  delete raw.state.reactionWindow;
+  raw.state.pendingChoice = { request: { chooser: 0 } };
+  assert.equal(decisionKind(raw), 'choice');
+  delete raw.state.pendingChoice;
+  raw.state.battlefieldSelectionPending = [0];
+  assert.equal(decisionKind(raw), 'move');
+  delete raw.state.battlefieldSelectionPending;
+  raw.state.mulliganPending = [0, 1];
+  assert.equal(decisionKind(raw), 'mulligan');
+});
+
+test('already-grouped movement is playable but cannot be nested in move_group', async (t) => {
+  const f = await fixture(t); await f.client.create({ request_id: randomUUID() });
+  const board = snapshot();
+  board.legalMoves = [move('single', 'MOVE_UNIT'), { ...move('group', 'MOVE_UNIT'), action: { type: 'MoveUnits', playerId: 0, instanceIds: ['a', 'b'], battlefieldId: 'battlefield' } }].map((move) => ({ ...move, targetBattlefieldId: 'battlefield' }));
+  f.set(board);
+  const view = await f.client.decision('TEST1');
+  assert.equal(view.legalMoves[0].groupable, true); assert.equal(view.legalMoves[1].groupable, false);
+  await assert.rejects(f.client.act('TEST1', -1, { type: 'PerformLegalMoveGroup', moveIds: ['single', 'group'] }), /individual unit moves/);
+  assert.equal(f.intents.length, 0);
+  assert.equal((await f.client.act('TEST1', -1, { type: 'PerformLegalMove', moveId: 'group' })).outcome, 'accepted');
 });
