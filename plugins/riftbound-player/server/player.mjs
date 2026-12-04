@@ -54825,7 +54825,8 @@ var snapshotSchema = external_exports.object({
   lastReceipt: external_exports.object({ intentId: external_exports.string(), status: external_exports.enum(["ACCEPTED", "REJECTED"]) }).passthrough().nullable().optional(),
   timersEnabled: external_exports.boolean().nullable().optional(),
   decisionRemainingMs: external_exports.number().nullable().optional(),
-  reactionPrompt: object2.nullable().optional()
+  reactionPrompt: object2.nullable().optional(),
+  combatAllocation: object2.nullable().optional()
 });
 function isCard(value) {
   return value && typeof value === "object" && typeof value.id === "string" && typeof value.name === "string" && value.classification && value.cost && value.stats;
@@ -54901,6 +54902,7 @@ function decisionView(snapshot, cursor, receivedAt) {
     seat: snapshot.seat,
     position,
     unitMight: snapshot.unitMight,
+    combatAllocation: snapshot.combatAllocation ?? null,
     timersEnabled: snapshot.timersEnabled ?? null,
     decisionRemainingMs: snapshot.decisionRemainingMs == null ? null : Math.max(0, snapshot.decisionRemainingMs - (Date.now() - receivedAt)),
     reactionPrompt: snapshot.reactionPrompt ?? null,
@@ -54935,8 +54937,13 @@ Printed stats are NOT effective stats; unitMight, when supplied, comes from the 
 units do not contribute combat Might. Groups of unit moves to the same battlefield must use move_group.
 React when given priority even during the opponent's turn. A choice may require ordered picks or group
 constraints: preserve its exact IDs, bounds and order. Your deckComposition is an unordered multiset.
-For combat damage allocation, repeat an enemy target ID once per assigned damage point, assigning
-lethal damage to one target before starting another. Do not submit one ID per target regardless of damage.
+For combat damage, prefer assign_damage with ordered allocations [{targetId,damage}] totaling the pool.
+answer_choice also accepts one repeated ID per damage point. Finish lethal on a target before starting
+another; respect Tank first and Backline last unless priority is overridden. Use effective combat Might,
+marked damage and prevention. combatAllocation.targets[].required, when present, is the engine's
+additional assigned damage needed for lethal, already accounting for marked damage and modifiers.
+Do not subtract marked damage from required again. null means damage is prevented; compact may omit it.
+Damage clears after combat: favor valuable kills over nonlethal spreading.
 Only MOVE_UNIT capabilities with groupable=true may be combined in move_group. An already-grouped
 move has groupable=false (omitted in compact views); submit that single capability with play_move.
 get_decision returns all current legal capabilities; the engine bounds some combinations and specialized
@@ -54945,6 +54952,9 @@ Compact views omit false/null/empty object fields, never numeric zero; omitted f
 omitted collections are empty. get_decision(detail=full) preserves exact shape and all retained events.
 After each action inspect its receipt and use its new decision without another get_decision call.
 Compare each play with passing: check eligible targets, ownership, scoring and net resource benefit.
+Before attacking, compare survivors on both sides and the battlefield defense you leave behind.
+At seven points, protect an occupied hold route or plan the required conquest sequence. Develop units
+that can contest soon; save a response only if you can afford and use it against a plausible threat.
 Do not cast a spell just because it is legal. Avoid spending a card to duplicate an effect already on
 the chain. Return one action with minimal explanation; inspect details only when needed.
 Continue playing and use wait_for_decision
@@ -55327,6 +55337,26 @@ var PlayerClient = class {
     for (const connection of this.connections.values()) connection.close();
   }
 };
+
+// mcp/choices.mjs
+function isCombatDamageChoice(view) {
+  return view.decision === "choice" && view.choice && view.position?.pendingChoice?.purpose?.type === "com.pocketpowered.riftboundvs.engine.resolution.ChoicePurpose.AssignCombatDamage";
+}
+function expandDamageAllocation(allocations, view) {
+  if (!isCombatDamageChoice(view)) throw new Error("Damage counts require a current combat damage choice.");
+  if (!Array.isArray(allocations) || allocations.length > 200) throw new Error("Supply ordered target/count entries.");
+  const picks2 = [];
+  for (const entry of allocations) {
+    if (!entry || !(view.choice.candidates ?? []).some(({ id: id2 }) => id2 === entry.targetId) || !Number.isInteger(entry.damage) || entry.damage < 1 || entry.damage > 200 || picks2.length + entry.damage > 200) {
+      throw new Error("Each allocation needs a current targetId and a positive integer damage count (at most 200 total).");
+    }
+    picks2.push(...Array(entry.damage).fill(entry.targetId));
+  }
+  if (picks2.length < view.choice.min || picks2.length > view.choice.max) {
+    throw new Error(`Damage counts total ${picks2.length}; this choice requires ${view.choice.min}\u2013${view.choice.max}. Recount without changing your intended targets.`);
+  }
+  return picks2;
+}
 
 // mcp/node_modules/zod/v3/helpers/util.js
 var util;
@@ -63463,6 +63493,17 @@ function createServer(client2) {
     request_id: id,
     picks
   }, false, ({ game_id, seq: seq2, request_id, picks: picks2 }) => client2.act(game_id, seq2, { type: "PerformChoice", requestId: request_id, picks: picks2 }));
+  tool("assign_damage", "Assign combat damage as ordered target/count pairs. Counts must total the current pool. Finish lethal on each target before the next; obey Tank/Backline priority. Expands your counts exactly; the engine validates combat legality.", {
+    game_id: gameId,
+    seq,
+    request_id: id,
+    allocations: external_exports.array(external_exports.object({ targetId: id, damage: external_exports.number().int().min(1).max(200) })).max(200)
+  }, false, async ({ game_id, seq: seq2, request_id, allocations }) => {
+    const view = await client2.decision(game_id);
+    if (view.seq !== seq2 || view.choice?.requestId !== request_id) throw new DecisionError("Use the current combat damage request.", "stale_decision", view);
+    const picks2 = expandDamageAllocation(allocations, view);
+    return client2.act(game_id, seq2, { type: "PerformChoice", requestId: request_id, picks: picks2 });
+  });
   tool("mulligan", "When decision is mulligan, recycle zero, one or two distinct card instance IDs from your hand. An empty array keeps your hand.", {
     game_id: gameId,
     seq,

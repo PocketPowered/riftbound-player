@@ -69,3 +69,9 @@ silently substitute a bot action for the model's choice.
 This MCP does not mark a seat as a special AI controller on the server. It adds no inactivity-forfeit
 timer: a live socket does not prove the model is still running. Server gameplay timers may be disabled.
 Check the decision's deadline rather than assuming that inactivity will automatically end a match.
+
+For combat damage, prefer `assign_damage` with ordered `allocations: [{targetId, damage}]` and the
+current game, sequence and request IDs. Updated servers supply `combatAllocation.targets[].required`,
+the additional damage needed for lethal after marked damage and modifiers. The MCP expands counts
+exactly and the engine checks legality. Older servers can omit this optional metadata; repeated-ID
+`answer_choice` remains available.
