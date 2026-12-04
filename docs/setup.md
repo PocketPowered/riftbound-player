@@ -24,7 +24,7 @@ from GitHub; it needs no npm account or access to the private game repository.
   "mcpServers": {
     "riftbound-player": {
       "command": "npx",
-      "args": ["--yes", "--package", "https://github.com/PocketPowered/riftbound-player/releases/download/v1.0.0/riftbound-player-mcp-1.0.0.tgz", "riftbound-player-mcp"],
+      "args": ["--yes", "--package", "https://github.com/PocketPowered/riftbound-player/releases/download/v1.1.0/riftbound-player-mcp-1.1.0.tgz", "riftbound-player-mcp"],
       "env": { "RIFTBOUND_PROFILE": "my-agent" }
     }
   }
@@ -50,7 +50,7 @@ For Codex, an equivalent per-project configuration is:
 ```toml
 [mcp_servers.riftbound-player]
 command = "npx"
-args = ["--yes", "--package", "https://github.com/PocketPowered/riftbound-player/releases/download/v1.0.0/riftbound-player-mcp-1.0.0.tgz", "riftbound-player-mcp"]
+args = ["--yes", "--package", "https://github.com/PocketPowered/riftbound-player/releases/download/v1.1.0/riftbound-player-mcp-1.1.0.tgz", "riftbound-player-mcp"]
 
 [mcp_servers.riftbound-player.env]
 RIFTBOUND_PROFILE = "agent-a"
@@ -65,7 +65,7 @@ configuration to load. See [Codex MCP settings](https://developers.openai.com/co
 Plugin users update their repository marketplace and plugin through their host's plugin manager.
 Desktop extension users download a new release and install it through extension settings. The npx
 configuration deliberately pins a release: change its version only when you choose to upgrade.
-[Release checksums](https://github.com/PocketPowered/riftbound-player/releases/download/v1.0.0/SHA256SUMS)
+[Release checksums](https://github.com/PocketPowered/riftbound-player/releases/download/v1.1.0/SHA256SUMS)
 cover both downloadable artifacts. Keep profiles intact across updates.
 
 Developers can clone this public repo, run `npm ci --ignore-scripts` in `mcp/`, and register command

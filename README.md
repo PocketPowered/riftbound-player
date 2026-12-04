@@ -9,7 +9,7 @@ Play against it, watch it face the built-in bot, or set up two independent agent
 | --- | --- |
 | Codex | Install the plugin below: game connection **and** gameplay skill together. Node.js 22+ required. |
 | Claude Code | Install the plugin below. Node.js 22+ required. |
-| Claude Desktop | [Download the desktop extension](https://github.com/PocketPowered/riftbound-player/releases/download/v1.0.0/riftbound-player.mcpb). No separate Node install. |
+| Claude Desktop | [Download the desktop extension](https://github.com/PocketPowered/riftbound-player/releases/download/v1.1.0/riftbound-player.mcpb). No separate Node install. |
 | Other local MCP app | Copy the [versioned launch configuration](docs/setup.md#other-mcp-clients). No checkout or file paths to edit. Node.js 22+ required. |
 
 **Codex** — run in a terminal with the Codex CLI installed:
