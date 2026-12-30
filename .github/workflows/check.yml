@@ -7,10 +7,15 @@ permissions:
   contents: read
 jobs:
   player:
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -23,3 +28,57 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: git diff --exit-code -- plugins/riftbound-player
+
+      - run: node --test scripts/release-version.test.mjs
+      - name: Detect a new distribution version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: node scripts/release-version.mjs "$BEFORE" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.version != ''
+        with:
+          name: player-${{ github.run_id }}
+          overwrite: true
+          retention-days: 2
+          if-no-files-found: error
+          path: |
+            dist/riftbound-player-mcp-${{ steps.version.outputs.version }}.tgz
+            dist/riftbound-player.mcpb
+            dist/SHA256SUMS
+
+  prerelease:
+    needs: player
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.player.outputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: player-${{ github.run_id }}
+          path: dist
+      - name: Publish the verified packages as a GitHub prerelease
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.player.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          package="riftbound-player-mcp-${VERSION}.tgz"
+          sha256sum "$package" riftbound-player.mcpb | diff -u SHA256SUMS -
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Existing release left intact."
+            exit 0
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "Unexpected existing tag $tag. Review it before retrying."
+            exit 1
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --generate-notes \
+            --title "Riftbound Player $VERSION" "$package" riftbound-player.mcpb SHA256SUMS
